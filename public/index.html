@@ -5,8 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
     <meta name="description" content="A live, step-by-step Alien SSO sign-in lab: create a provider, generate PKCE values, show a QR code, poll for approval, exchange the code, and verify the ID token.">
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://sso.alien-api.com; base-uri 'none'; form-action 'self'; object-src 'none'"
+    >
     <title>Alien Sign-In Lab</title>
-    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="styles.css">
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to the flow</a>
@@ -26,10 +30,10 @@
         </div>
       </div>
       <p class="hero-copy">
-        Follow one real sign-in from a provider address to a server-verified ID token.
+        Follow one real sign-in from a provider address to a verified ID token.
         Every QR code, authorization code, and token on this page comes from the live Alien SSO API.
       </p>
-      <p id="serverInfo" class="callout" data-tone="info">Loading server configuration…</p>
+      <p id="serverInfo" class="callout" data-tone="info">Loading configuration…</p>
       <div class="hero-links">
         <a class="button ghost" href="https://docs.alien.org/sso-guide/introduction" target="_blank" rel="noopener noreferrer">Read the SSO guide</a>
         <a class="button ghost" href="https://dev.alien.org/" target="_blank" rel="noopener noreferrer">Open the Dev Portal</a>
@@ -86,7 +90,7 @@
           <ol class="checklist">
             <li>Sign in at <a href="https://dev.alien.org/" target="_blank" rel="noopener noreferrer">dev.alien.org</a>.</li>
             <li>Create or open a provider, then copy its provider address.</li>
-            <li>Paste the address below. Provider addresses are public identifiers, not secrets.</li>
+            <li>Add this page's exact origin to the provider, then paste its address below. Provider addresses are public identifiers, not secrets.</li>
           </ol>
 
           <div class="form-grid">
@@ -114,8 +118,8 @@
               <label for="origin">Browser origin</label>
               <input id="origin" type="text" readonly value="" aria-describedby="originHint">
               <p id="originHint" class="hint">
-                Web Crypto and the local API require <code>http://localhost</code> or HTTPS.
-                Opening this file from disk will not work.
+                Web Crypto requires <code>http://localhost</code> or HTTPS. Use this exact origin
+                when creating the provider; opening this file from disk will not work.
               </p>
             </div>
           </div>
@@ -277,8 +281,8 @@
               <button class="copy-button" type="button" command="--copy" commandfor="authCode">Copy</button>
             </div>
             <p class="hint">
-              Single-use. The server exchanges it with the PKCE verifier; the verifier never goes
-              into the QR code.
+              Single-use. The app exchanges it with the PKCE verifier; the verifier never goes into
+              the QR code.
             </p>
           </div>
 
@@ -292,16 +296,16 @@
             <p class="step-kicker">Step 4</p>
             <h2 id="step-4-title" tabindex="-1">Exchange Code for Tokens</h2>
             <p>
-              The browser sends the code and verifier to this app's local backend. The backend
-              forwards them to the token endpoint so no client secret or token logging is needed in
-              the browser.
+              This is a public client, so no client secret is used. In local mode the Node backend
+              forwards the code and verifier to the token endpoint. In static mode the browser calls
+              the live token endpoint directly.
             </p>
           </div>
 
           <p id="exchangeStatus" class="status" data-tone="neutral">Waiting for an authorization code.</p>
 
           <details class="details" open>
-            <summary>Request to the local backend</summary>
+            <summary>Token request</summary>
             <pre id="tokenRequest" class="code-block">—</pre>
           </details>
 
@@ -329,12 +333,13 @@
           </details>
 
           <p class="callout" data-tone="warning">
-            Decoding is not verification. Always verify the ID token's signature and claims on a
-            trusted server before creating a session.
+            Decoding is not verification. Local mode verifies the signature and claims on the Node
+            backend; static mode verifies them in this browser with WebCrypto. Always verify before
+            creating a session.
           </p>
 
           <div class="actions">
-            <button id="verifyBtn" class="button primary" type="button" disabled>Verify ID token on server</button>
+            <button id="verifyBtn" class="button primary" type="button" disabled>Verify ID token</button>
           </div>
         </section>
 
@@ -343,9 +348,10 @@
             <p class="step-kicker">Step 5</p>
             <h2 id="step-5-title" tabindex="-1">Verify JWT</h2>
             <p>
-              The local backend selects the JWKS key by <code>kid</code>, verifies the RS256
-              signature, and checks the issuer, audience, authorized party, times, subject, and
-              nonce. Only then should you trust the session.
+              The verifier selects the JWKS key by <code>kid</code>, checks the RS256 signature,
+              and validates the issuer, audience, authorized party, times, subject, and nonce. Local
+              mode runs this on the Node backend; static mode runs it in this browser with WebCrypto.
+              Only then should you trust the session.
             </p>
           </div>
 
@@ -425,8 +431,8 @@
 
     <footer class="footer">
       <p>
-        Live Alien SSO only. Tokens stay in this tab, are sent only to this local server, and are
-        never logged by the app.
+        Live Alien SSO only. Tokens stay in this tab, are sent only to this app's backend or the
+        live SSO API, and are never logged by the app.
       </p>
       <p>
         <a href="https://docs.alien.org/sso-guide/introduction" target="_blank" rel="noopener noreferrer">Alien SSO docs</a>
@@ -438,7 +444,7 @@
     <div id="statusRegion" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
     <div id="alertRegion" class="visually-hidden" role="alert" aria-live="assertive" aria-atomic="true"></div>
 
-    <script src="/vendor/qrcode.min.js"></script>
-    <script type="module" src="/js/app.js"></script>
+    <script src="vendor/qrcode.min.js"></script>
+    <script type="module" src="js/app.js"></script>
   </body>
 </html>

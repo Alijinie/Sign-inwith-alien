@@ -1,5 +1,14 @@
 import { assertSecureContext, createPkce } from "./pkce.js";
-import { ApiError, exchangeCode, getConfig, getUserInfo, verifyJwt } from "./api.js";
+import {
+  ApiError,
+  exchangeCode,
+  getConfig,
+  getUserInfo,
+  isStaticFallbackError,
+  verifyJwt
+} from "./api.js";
+import { STATIC_CONFIG } from "./static-config.js";
+import { createStaticApi } from "./static-api.js";
 import { decodeJwt, formatExpiry } from "./jwt.js";
 import { CODE_SNIPPETS } from "./snippets.js";
 import {
@@ -23,6 +32,8 @@ const MAX_POLL_FAILURES = 3;
 
 const state = {
   config: null,
+  apiMode: null,
+  apiClient: null,
   providerAddress: "",
   flow: null,
   session: null,
@@ -131,10 +142,26 @@ async function init() {
 
   try {
     const config = await getConfig();
+    state.apiMode = "server";
+    state.apiClient = {
+      exchange: exchangeCode,
+      verify: verifyJwt,
+      userinfo: getUserInfo
+    };
     applyConfig(config);
   } catch (error) {
-    handleConfigFailure(error);
-    return;
+    if (isStaticFallbackError(error)) {
+      state.apiMode = "static";
+      state.apiClient = createStaticApi({ config: STATIC_CONFIG });
+      applyConfig(STATIC_CONFIG);
+      log(
+        "Static deployment detected: token exchange, UserInfo, and JWKS verification run in this browser.",
+        "info"
+      );
+    } else {
+      handleConfigFailure(error);
+      return;
+    }
   }
 
   const restoredSession = restoreSession();
@@ -203,13 +230,22 @@ function applyConfig(config) {
   el.configError.hidden = true;
   el.startFlow.disabled = false;
   el.useDemoProvider.disabled = !config.demoProviderAddress;
+  el.useDemoProvider.hidden = !config.demoProviderAddress;
   if (!el.provider.value.trim() && config.demoProviderAddress) {
     el.provider.value = config.demoProviderAddress;
   }
   state.providerAddress = el.provider.value.trim();
   updateProviderHint();
 
-  if (config.discoveryOk) {
+  if (state.apiMode === "static") {
+    setBadge(el.apiStatus, "success", "Static · direct API");
+    el.serverInfo.textContent = `Direct browser flow · issuer ${config.issuer} · provider must allow ${location.origin}`;
+    el.serverInfo.dataset.tone = "info";
+    log(
+      `Static deployment: direct calls to ${config.issuer}; the provider must allow origin ${location.origin}.`,
+      "info"
+    );
+  } else if (config.discoveryOk) {
     setBadge(el.apiStatus, "success", "Live API ready");
     el.serverInfo.textContent = `Discovery OK · issuer ${config.issuer} · endpoints loaded${config.providerRestricted ? " · provider allowlist active" : ""}`;
     el.serverInfo.dataset.tone = "success";
@@ -225,14 +261,24 @@ function applyConfig(config) {
 
 function handleConfigFailure(error) {
   const message = error?.message ? String(error.message) : String(error);
+  const isLocal =
+    location.hostname === "localhost" ||
+    location.hostname === "127.0.0.1" ||
+    location.hostname === "::1";
   setBadge(el.apiStatus, "error", "Not ready");
   el.startFlow.disabled = true;
-  el.serverInfo.textContent = "Server configuration could not be loaded.";
+  el.serverInfo.textContent = "App configuration could not be loaded.";
   el.serverInfo.dataset.tone = "error";
   el.configError.hidden = false;
   setStatus(
     el.configError,
-    `${message} Start the app with npm start and open the http://localhost URL it prints.`,
+    `${message}${
+      location.protocol === "file:"
+        ? " Serve this folder over http://localhost or HTTPS."
+        : isLocal
+          ? " Start the app with npm start and open the http://localhost URL it prints."
+          : " Reload the page or check your connection."
+    }`,
     "error"
   );
   log(`Startup failed: ${message}`, "error");
@@ -249,14 +295,20 @@ function updateProviderHint() {
   const value = el.provider.value.trim();
   let text;
   if (!value) {
-    text = "Paste the provider address from dev.alien.org, or use the Alien demo provider.";
+    text =
+      state.apiMode === "static"
+        ? `Create a provider in dev.alien.org that allows ${location.origin}, then paste its address.`
+        : "Paste the provider address from dev.alien.org, or use the Alien demo provider.";
   } else if (/^[0-9a-f]{32}$/i.test(value)) {
     text = "Looks like a 32-character provider address. The live API validates it when the flow starts.";
   } else {
     text = "Provider addresses are usually 32 hex characters. The live API makes the final decision.";
   }
+  if (state.apiMode === "static" && value) {
+    text += ` Allowed origin for this deployment: ${location.origin}.`;
+  }
   if (state.config?.providerRestricted) {
-    text += " This server enforces a provider allowlist.";
+    text += " This deployment enforces a provider allowlist.";
   }
   el.providerHint.textContent = text;
   el.providerHint.dataset.tone = "muted";
@@ -265,7 +317,7 @@ function updateProviderHint() {
 function useDemoProvider() {
   const demo = state.config?.demoProviderAddress;
   if (!demo) {
-    log("No demo provider is configured on the server.", "warning");
+    log("No demo provider is configured for this deployment.", "warning");
     return;
   }
   el.provider.value = demo;
@@ -304,7 +356,7 @@ async function prepareFlow({ activate }) {
   if (!state.config) {
     setStatus(
       el.providerHint,
-      "Server configuration is unavailable. Run npm start and reload the page.",
+      "App configuration is unavailable. Reload the page and try again.",
       "error"
     );
     return false;
@@ -543,9 +595,12 @@ async function requestAuthorize() {
     setBadge(el.pollBadge, "error", "Failed");
     el.pollMeta.textContent = "No active deep link";
     renderQrPlaceholder("No active deep link. Retry to generate a fresh one.");
+    const originHint = /origin not allowed/i.test(error.message)
+      ? " Add this site's origin to the provider in the Alien Dev Portal."
+      : "";
     el.pollError.hidden = false;
-    setStatus(el.pollError, `Authorize request failed: ${error.message}`, "error");
-    log(`Authorize request failed: ${error.message}`, "error");
+    setStatus(el.pollError, `Authorize request failed: ${error.message}${originHint}`, "error");
+    log(`Authorize request failed: ${error.message}${originHint}`, "error");
   } finally {
     if (state.flow === flow) {
       el.generateQr.disabled = false;
@@ -921,26 +976,43 @@ function renderTokenRequest() {
     el.exchangeBtn.disabled = true;
     return;
   }
-  el.tokenRequest.textContent = [
-    "POST /api/exchange",
-    "Content-Type: application/json",
-    "",
-    JSON.stringify(
-      {
-        code: flow.code,
-        codeVerifier: flow.verifier,
-        providerAddress: flow.providerAddress
-      },
-      null,
-      2
-    ),
-    "",
-    `Server forwards to: POST ${state.config.endpoints.token}`,
-    "grant_type=authorization_code",
-    "code=<authorization code>",
-    `client_id=${flow.providerAddress}`,
-    "code_verifier=<PKCE verifier>"
-  ].join("\n");
+  if (state.apiMode === "static") {
+    const body = new URLSearchParams({
+      grant_type: "authorization_code",
+      code: flow.code,
+      client_id: flow.providerAddress,
+      code_verifier: flow.verifier
+    });
+    el.tokenRequest.textContent = [
+      `POST ${state.config.endpoints.token}`,
+      "Content-Type: application/x-www-form-urlencoded",
+      "",
+      body.toString(),
+      "",
+      "No client secret. The browser calls the live token endpoint directly."
+    ].join("\n");
+  } else {
+    el.tokenRequest.textContent = [
+      "POST /api/exchange",
+      "Content-Type: application/json",
+      "",
+      JSON.stringify(
+        {
+          code: flow.code,
+          codeVerifier: flow.verifier,
+          providerAddress: flow.providerAddress
+        },
+        null,
+        2
+      ),
+      "",
+      `Server forwards to: POST ${state.config.endpoints.token}`,
+      "grant_type=authorization_code",
+      "code=<authorization code>",
+      `client_id=${flow.providerAddress}`,
+      "code_verifier=<PKCE verifier>"
+    ].join("\n");
+  }
   el.exchangeBtn.disabled = false;
 }
 
@@ -957,11 +1029,22 @@ async function exchangeTokens() {
 
   el.exchangeBtn.disabled = true;
   el.verifyBtn.disabled = true;
-  setStatus(el.exchangeStatus, "Exchanging the authorization code…", "info");
-  log("Calling the local backend to exchange the authorization code.", "info");
+  setStatus(
+    el.exchangeStatus,
+    state.apiMode === "static"
+      ? "Exchanging the authorization code with Alien SSO…"
+      : "Exchanging the authorization code…",
+    "info"
+  );
+  log(
+    state.apiMode === "static"
+      ? "Calling the Alien SSO token endpoint directly from this browser."
+      : "Calling the local backend to exchange the authorization code.",
+    "info"
+  );
 
   try {
-    const tokens = await exchangeCode({
+    const tokens = await state.apiClient.exchange({
       code: flow.code,
       codeVerifier: flow.verifier,
       providerAddress: flow.providerAddress
@@ -1020,7 +1103,7 @@ async function exchangeTokens() {
     );
     announce(
       hasIdToken
-        ? "Tokens received. Verify the ID token on the server next."
+        ? "Tokens received. Verify the ID token next."
         : "Tokens received without an ID token. Verification is unavailable."
     );
   } catch (error) {
@@ -1137,13 +1220,24 @@ async function verifyIdentity() {
   el.reverifyBtn.disabled = true;
   el.userinfoBtn.disabled = true;
   el.verifyChecks.replaceChildren();
-  setStatus(el.verifyStatus, "Verifying the ID token on the server…", "info");
-  log("Calling the local backend to verify the ID token signature and claims.", "info");
+  setStatus(
+    el.verifyStatus,
+    state.apiMode === "static"
+      ? "Verifying the ID token in this browser with WebCrypto…"
+      : "Verifying the ID token on the server…",
+    "info"
+  );
+  log(
+    state.apiMode === "static"
+      ? "Calling the Alien SSO JWKS endpoint and verifying the RS256 signature in this browser."
+      : "Calling the local backend to verify the ID token signature and claims.",
+    "info"
+  );
   const flowAtStart = state.flow;
   const sessionAtStart = state.session;
 
   try {
-    const result = await verifyJwt({
+    const result = await state.apiClient.verify({
       idToken: context.tokens.id_token,
       providerAddress: context.providerAddress,
       nonce: context.nonce
@@ -1271,7 +1365,7 @@ async function checkUserInfo() {
 
   el.userinfoBtn.disabled = true;
   try {
-    const result = await getUserInfo({
+    const result = await state.apiClient.userinfo({
       accessToken: session.tokens.access_token,
       providerAddress: session.providerAddress
     });
@@ -1348,8 +1442,9 @@ function renderSession(payload, { verified, stored }) {
     verified ? "success" : "warning",
     verified ? "Verified" : "Unverified"
   );
+  const verifiedBy = state.apiMode === "static" ? "This browser (WebCrypto)" : "The local backend";
   el.sessionNote.textContent = verified
-    ? "The server verified the RS256 signature and claims for this session."
+    ? `${verifiedBy} verified the RS256 signature and claims for this session.`
     : stored
       ? "Tokens are stored for this tab only. Verify the ID token before trusting them."
       : "Verification is required before using these tokens.";

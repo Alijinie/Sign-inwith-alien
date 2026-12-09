@@ -19,6 +19,11 @@ function read(path) {
   return readFileSync(join(root, path), "utf8");
 }
 
+function localAssetPath(value) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("//")) return null;
+  return join("public", value.replace(/^\/+/, ""));
+}
+
 function walk(directory, extensions, output) {
   for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
     if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
@@ -40,7 +45,10 @@ const requiredFiles = [
   "public/js/jwt.js",
   "public/js/pkce.js",
   "public/js/snippets.js",
+  "public/js/static-api.js",
+  "public/js/static-config.js",
   "public/js/ui.js",
+  "public/js/verify-client.js",
   "public/vendor/qrcode.min.js",
   "server.mjs"
 ];
@@ -78,7 +86,10 @@ const clientSources = [
   "public/js/jwt.js",
   "public/js/pkce.js",
   "public/js/snippets.js",
-  "public/js/ui.js"
+  "public/js/static-api.js",
+  "public/js/static-config.js",
+  "public/js/ui.js",
+  "public/js/verify-client.js"
 ];
 
 const htmlIds = new Set(
@@ -140,16 +151,33 @@ if (/javascript:/i.test(html)) fail("javascript: URL found in public/index.html"
 else ok();
 
 for (const match of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)) {
-  const path = match[1].replace(/^\//, "public/");
-  if (!path.startsWith("http") && existsSync(join(root, path))) ok();
-  else if (!path.startsWith("http")) fail(`Script file is missing: ${path}`);
+  const path = localAssetPath(match[1]);
+  if (!path) continue;
+  if (existsSync(join(root, path))) ok();
+  else fail(`Script file is missing: ${path}`);
 }
 
 for (const match of html.matchAll(/<link\b[^>]*\bhref="([^"]+)"[^>]*>/g)) {
   if (!/\brel="stylesheet"/.test(match[0])) continue;
-  const path = match[1].replace(/^\//, "public/");
-  if (!path.startsWith("http") && existsSync(join(root, path))) ok();
-  else if (!path.startsWith("http")) fail(`Stylesheet is missing: ${path}`);
+  const path = localAssetPath(match[1]);
+  if (!path) continue;
+  if (existsSync(join(root, path))) ok();
+  else fail(`Stylesheet is missing: ${path}`);
+}
+
+if (/(?:src|href)="\/(?!\/)/.test(html)) {
+  fail("Internal asset paths must be relative so GitHub Pages project sites work");
+} else {
+  ok();
+}
+
+if (
+  html.includes('http-equiv="Content-Security-Policy"') &&
+  html.includes("connect-src 'self' https://sso.alien-api.com")
+) {
+  ok();
+} else {
+  fail("public/index.html is missing the static deployment CSP meta tag");
 }
 
 for (const match of html.matchAll(/<a\b[^>]*\btarget="_blank"[^>]*>/g)) {
@@ -192,6 +220,10 @@ for (const directive of [
 
 if (/script-src[^;]*'unsafe-eval'/.test(serverApp)) fail("CSP allows 'unsafe-eval'");
 else ok();
+
+const pagesWorkflow = read(".github/workflows/static.yml");
+if (/path:\s*['"]?\.\/public['"]?/.test(pagesWorkflow)) ok();
+else fail("GitHub Pages workflow must deploy the public directory");
 
 if (failures.length > 0) {
   console.error(`check failed (${failures.length} problem${failures.length === 1 ? "" : "s"}):`);

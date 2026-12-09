@@ -8,6 +8,10 @@ export class ApiError extends Error {
   }
 }
 
+export function isStaticFallbackError(error) {
+  return error instanceof ApiError && (error.status === 404 || error.status === 405);
+}
+
 async function request(path, options = {}) {
   let response;
   try {
