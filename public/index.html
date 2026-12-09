@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="description" content="A live, step-by-step Alien SSO sign-in lab: create a provider, generate PKCE values, show a QR code, poll for approval, exchange the code, and verify the ID token.">
+    <title>Alien Sign-In Lab</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to the flow</a>
+
+    <header class="hero">
+      <div class="hero-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">A</span>
+          <div>
+            <p class="eyebrow">Alien SSO · live lab</p>
+            <h1>Alien Sign-In Lab</h1>
+          </div>
+        </div>
+        <div class="hero-status">
+          <span id="apiStatus" class="badge" data-tone="info">Checking API…</span>
+          <span class="badge" data-tone="neutral">Live API · no simulation</span>
+        </div>
+      </div>
+      <p class="hero-copy">
+        Follow one real sign-in from a provider address to a server-verified ID token.
+        Every QR code, authorization code, and token on this page comes from the live Alien SSO API.
+      </p>
+      <p id="serverInfo" class="callout" data-tone="info">Loading server configuration…</p>
+      <div class="hero-links">
+        <a class="button ghost" href="https://docs.alien.org/sso-guide/introduction" target="_blank" rel="noopener noreferrer">Read the SSO guide</a>
+        <a class="button ghost" href="https://dev.alien.org/" target="_blank" rel="noopener noreferrer">Open the Dev Portal</a>
+      </div>
+    </header>
+
+    <nav class="stepper-wrap" aria-label="Sign-in flow steps">
+      <ol class="stepper" role="list">
+        <li>
+          <button class="step-chip" type="button" data-step-target="1" data-state="current" aria-current="step">
+            <span class="step-number">1</span>
+            <span>Create Provider</span>
+          </button>
+        </li>
+        <li>
+          <button class="step-chip" type="button" data-step-target="2" data-state="todo" disabled>
+            <span class="step-number">2</span>
+            <span>Generate PKCE</span>
+          </button>
+        </li>
+        <li>
+          <button class="step-chip" type="button" data-step-target="3" data-state="todo" disabled>
+            <span class="step-number">3</span>
+            <span>Show QR &amp; Approve</span>
+          </button>
+        </li>
+        <li>
+          <button class="step-chip" type="button" data-step-target="4" data-state="todo" disabled>
+            <span class="step-number">4</span>
+            <span>Poll &amp; Exchange</span>
+          </button>
+        </li>
+        <li>
+          <button class="step-chip" type="button" data-step-target="5" data-state="todo" disabled>
+            <span class="step-number">5</span>
+            <span>Verify JWT</span>
+          </button>
+        </li>
+      </ol>
+    </nav>
+
+    <main id="main" tabindex="-1" class="layout">
+      <div class="flow">
+        <section class="step-panel is-active" data-step-panel="1">
+          <div class="step-head">
+            <p class="step-kicker">Step 1</p>
+            <h2 id="step-1-title" tabindex="-1">Create Provider</h2>
+            <p>
+              A provider is the app identity that Alien asks the user to approve. Create or open one
+              in the Alien Dev Portal, then paste its provider address here.
+            </p>
+          </div>
+
+          <ol class="checklist">
+            <li>Sign in at <a href="https://dev.alien.org/" target="_blank" rel="noopener noreferrer">dev.alien.org</a>.</li>
+            <li>Create or open a provider, then copy its provider address.</li>
+            <li>Paste the address below. Provider addresses are public identifiers, not secrets.</li>
+          </ol>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="provider">Provider address</label>
+              <div class="input-row">
+                <input
+                  id="provider"
+                  name="provider"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  maxlength="128"
+                  placeholder="000000010400000000000f83df01dea4"
+                  aria-describedby="providerHint"
+                >
+                <button id="useDemoProvider" class="button secondary" type="button">Use demo</button>
+              </div>
+              <p id="providerHint" class="hint" data-tone="muted">
+                Paste the provider address from dev.alien.org, or use the Alien demo provider.
+              </p>
+            </div>
+
+            <div class="field">
+              <label for="origin">Browser origin</label>
+              <input id="origin" type="text" readonly value="" aria-describedby="originHint">
+              <p id="originHint" class="hint">
+                Web Crypto and the local API require <code>http://localhost</code> or HTTPS.
+                Opening this file from disk will not work.
+              </p>
+            </div>
+          </div>
+
+          <p id="configError" class="status status-block" data-tone="error" hidden></p>
+
+          <div class="actions">
+            <button id="startFlow" class="button primary" type="button" disabled>Start live flow</button>
+            <span class="actions-note">This clears any previous session in this tab.</span>
+          </div>
+        </section>
+
+        <section class="step-panel" data-step-panel="2" hidden>
+          <div class="step-head">
+            <p class="step-kicker">Step 2</p>
+            <h2 id="step-2-title" tabindex="-1">Generate PKCE</h2>
+            <p>
+              The browser creates a random verifier, hashes it with SHA-256, and generates a
+              state value and an OpenID Connect nonce. Only the challenge leaves the browser in the
+              authorization request.
+            </p>
+          </div>
+
+          <p id="pkceStatus" class="status" data-tone="neutral">No PKCE values yet.</p>
+
+          <div class="value-grid">
+            <article class="value-card">
+              <div class="value-head">
+                <h3>Code verifier</h3>
+                <button class="copy-button" type="button" command="--copy" commandfor="pkceVerifier">Copy</button>
+              </div>
+              <code id="pkceVerifier" class="value">—</code>
+              <p class="hint">Kept in this tab. 43–128 characters from the PKCE unreserved set.</p>
+            </article>
+
+            <article class="value-card">
+              <div class="value-head">
+                <h3>Code challenge</h3>
+                <button class="copy-button" type="button" command="--copy" commandfor="pkceChallenge">Copy</button>
+              </div>
+              <code id="pkceChallenge" class="value">—</code>
+              <p class="hint">Base64url(SHA-256(verifier)), sent with <code>code_challenge_method=S256</code>.</p>
+            </article>
+
+            <article class="value-card">
+              <div class="value-head">
+                <h3>State</h3>
+                <button class="copy-button" type="button" command="--copy" commandfor="pkceState">Copy</button>
+              </div>
+              <code id="pkceState" class="value">—</code>
+              <p class="hint">Must be echoed by the poll response and match this value.</p>
+            </article>
+
+            <article class="value-card">
+              <div class="value-head">
+                <h3>Nonce</h3>
+                <button class="copy-button" type="button" command="--copy" commandfor="pkceNonce">Copy</button>
+              </div>
+              <code id="pkceNonce" class="value">—</code>
+              <p class="hint">Must appear in the verified ID token and match this value.</p>
+            </article>
+          </div>
+
+          <details class="details" open>
+            <summary>Authorization request parameters</summary>
+            <div class="table-wrap">
+              <table>
+                <caption class="visually-hidden">Authorization request parameters</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Parameter</th>
+                    <th scope="col">Value</th>
+                  </tr>
+                </thead>
+                <tbody id="authParamsBody">
+                  <tr>
+                    <td colspan="2" class="muted">Start a flow to see the authorization parameters.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="hint label-gap">Full authorization URL</p>
+            <pre id="authUrlPreview" class="code-block">—</pre>
+          </details>
+
+          <div class="actions">
+            <button id="regeneratePkce" class="button secondary" type="button">Generate new PKCE</button>
+            <button id="generateQr" class="button primary" type="button">Generate QR &amp; start polling</button>
+          </div>
+        </section>
+
+        <section class="step-panel" data-step-panel="3" hidden>
+          <div class="step-head">
+            <p class="step-kicker">Step 3</p>
+            <h2 id="step-3-title" tabindex="-1">Show QR &amp; Approve</h2>
+            <p>
+              The authorization endpoint returns a short-lived deep link and a polling code. Scan the
+              QR code with Alien, or open the link on a device that has Alien, then approve the sign-in.
+            </p>
+          </div>
+
+          <p class="callout" data-tone="warning">
+            Deep links and PKCE challenges are single-use. If a link expires or an approval is
+            rejected, generate a fresh PKCE pair and a new deep link.
+          </p>
+
+          <div class="qr-layout">
+            <div class="qr-card">
+              <div id="qrContainer" class="qr-container" role="img" aria-label="Generate a deep link to show a QR code">
+                <p class="qr-placeholder">Generate a deep link to show a QR code.</p>
+              </div>
+              <p class="hint qr-caption">Scan with Alien, or open the deep link below on this device.</p>
+            </div>
+
+            <div class="stack">
+              <div class="field">
+                <label for="deepLink">Deep link</label>
+                <div class="input-row">
+                  <input id="deepLink" type="text" readonly value="">
+                  <button class="copy-button" type="button" command="--copy" commandfor="deepLink">Copy</button>
+                </div>
+              </div>
+
+              <a id="openDeepLink" class="button secondary" target="_blank" rel="noopener noreferrer" aria-disabled="true">Open deep link</a>
+
+              <div class="poll-line">
+                <span id="pollBadge" class="badge" data-tone="neutral">Idle</span>
+                <span id="pollMeta" class="hint">No deep link yet.</span>
+              </div>
+              <p id="pollError" class="status" data-tone="warning" hidden></p>
+
+              <div class="actions">
+                <button id="stopPolling" class="button ghost" type="button" disabled>Stop polling</button>
+                <button id="retryAuthorize" class="button secondary" type="button">Retry with new PKCE</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-two">
+            <details class="details" open>
+              <summary>Authorize request</summary>
+              <pre id="authorizeRequest" class="code-block">—</pre>
+              <p class="hint label-gap">Authorize response</p>
+              <pre id="authorizeResponse" class="code-block">—</pre>
+            </details>
+
+            <details class="details" open>
+              <summary>Poll response</summary>
+              <pre id="pollResponse" class="code-block">—</pre>
+              <p class="hint label-gap">Poll timeline</p>
+              <ol id="pollTimeline" class="timeline"></ol>
+            </details>
+          </div>
+
+          <div id="authCodeWrap" class="callout auth-code" data-tone="success" hidden>
+            <p class="callout-title">Authorization code received</p>
+            <div class="input-row">
+              <code id="authCode" class="value">—</code>
+              <button class="copy-button" type="button" command="--copy" commandfor="authCode">Copy</button>
+            </div>
+            <p class="hint">
+              Single-use. The server exchanges it with the PKCE verifier; the verifier never goes
+              into the QR code.
+            </p>
+          </div>
+
+          <div class="actions">
+            <button id="toExchange" class="button primary" type="button" disabled>Continue to token exchange</button>
+          </div>
+        </section>
+
+        <section class="step-panel" data-step-panel="4" hidden>
+          <div class="step-head">
+            <p class="step-kicker">Step 4</p>
+            <h2 id="step-4-title" tabindex="-1">Exchange Code for Tokens</h2>
+            <p>
+              The browser sends the code and verifier to this app's local backend. The backend
+              forwards them to the token endpoint so no client secret or token logging is needed in
+              the browser.
+            </p>
+          </div>
+
+          <p id="exchangeStatus" class="status" data-tone="neutral">Waiting for an authorization code.</p>
+
+          <details class="details" open>
+            <summary>Request to the local backend</summary>
+            <pre id="tokenRequest" class="code-block">—</pre>
+          </details>
+
+          <div class="actions">
+            <button id="exchangeBtn" class="button primary" type="button" disabled>Exchange code for tokens</button>
+          </div>
+
+          <section id="tokenSummary" class="token-summary" hidden></section>
+
+          <div class="grid-two">
+            <details class="details" open>
+              <summary>Token response (raw)</summary>
+              <pre id="tokenResponse" class="code-block">—</pre>
+            </details>
+
+            <details class="details" open>
+              <summary>Decoded ID token (unverified)</summary>
+              <pre id="idTokenDecoded" class="code-block">—</pre>
+            </details>
+          </div>
+
+          <details class="details">
+            <summary>Decoded access token (unverified)</summary>
+            <pre id="accessTokenDecoded" class="code-block">—</pre>
+          </details>
+
+          <p class="callout" data-tone="warning">
+            Decoding is not verification. Always verify the ID token's signature and claims on a
+            trusted server before creating a session.
+          </p>
+
+          <div class="actions">
+            <button id="verifyBtn" class="button primary" type="button" disabled>Verify ID token on server</button>
+          </div>
+        </section>
+
+        <section class="step-panel" data-step-panel="5" hidden>
+          <div class="step-head">
+            <p class="step-kicker">Step 5</p>
+            <h2 id="step-5-title" tabindex="-1">Verify JWT</h2>
+            <p>
+              The local backend selects the JWKS key by <code>kid</code>, verifies the RS256
+              signature, and checks the issuer, audience, authorized party, times, subject, and
+              nonce. Only then should you trust the session.
+            </p>
+          </div>
+
+          <p id="verifyStatus" class="status" data-tone="neutral">Run the token exchange first.</p>
+
+          <ul id="verifyChecks" class="check-list" aria-label="ID token verification checks"></ul>
+
+          <details id="verifiedDetails" class="details" hidden open>
+            <summary>Verified header, payload, and signing key</summary>
+            <pre id="verifiedJson" class="code-block">—</pre>
+          </details>
+
+          <details class="details">
+            <summary>Full verification result</summary>
+            <pre id="verifyRaw" class="code-block">—</pre>
+          </details>
+
+          <div class="actions">
+            <button id="userinfoBtn" class="button secondary" type="button" disabled>Call UserInfo</button>
+            <button id="logoutBtn" class="button ghost" type="button">Sign out &amp; clear tokens</button>
+          </div>
+
+          <div id="userinfoResult" class="userinfo-result" hidden></div>
+        </section>
+      </div>
+
+      <aside class="sidebar" aria-label="Session, activity, and implementation examples">
+        <section class="side-card session-card" id="sessionCard" hidden>
+          <div class="side-head">
+            <h2>Session</h2>
+            <span id="sessionStatusBadge" class="badge" data-tone="warning">Unverified</span>
+          </div>
+          <dl class="kv">
+            <div>
+              <dt>Subject</dt>
+              <dd id="sessionSub">—</dd>
+            </div>
+            <div>
+              <dt>Issuer</dt>
+              <dd id="sessionIssuer">—</dd>
+            </div>
+            <div>
+              <dt>Expires</dt>
+              <dd id="sessionExpiry">—</dd>
+            </div>
+          </dl>
+          <p id="sessionNote" class="hint"></p>
+          <div class="actions">
+            <button id="reverifyBtn" class="button secondary" type="button" disabled>Verify again</button>
+            <button id="sideLogout" class="button ghost" type="button" hidden>Sign out</button>
+          </div>
+        </section>
+
+        <section class="side-card">
+          <div class="side-head">
+            <h2>Activity</h2>
+            <button id="clearLog" class="copy-button" type="button">Clear</button>
+          </div>
+          <div id="log" class="log" role="log" aria-live="off" aria-label="Activity log"></div>
+        </section>
+
+        <section class="side-card">
+          <div class="side-head">
+            <h2>Implementation</h2>
+            <button class="copy-button" type="button" command="--copy" commandfor="codeBox">Copy</button>
+          </div>
+          <div class="code-tabs" role="group" aria-label="Code examples">
+            <button class="code-tab" type="button" data-code="frontend" aria-pressed="true">Frontend</button>
+            <button class="code-tab" type="button" data-code="backend" aria-pressed="false">Backend</button>
+            <button class="code-tab" type="button" data-code="sdk" aria-pressed="false">SDK</button>
+            <button class="code-tab" type="button" data-code="jose" aria-pressed="false">jose</button>
+          </div>
+          <pre id="codeBox" class="code-block code-box" tabindex="0" aria-label="Selected code example">Loading code example…</pre>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="footer">
+      <p>
+        Live Alien SSO only. Tokens stay in this tab, are sent only to this local server, and are
+        never logged by the app.
+      </p>
+      <p>
+        <a href="https://docs.alien.org/sso-guide/introduction" target="_blank" rel="noopener noreferrer">Alien SSO docs</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://dev.alien.org/" target="_blank" rel="noopener noreferrer">Dev Portal</a>
+      </p>
+    </footer>
+
+    <div id="statusRegion" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="alertRegion" class="visually-hidden" role="alert" aria-live="assertive" aria-atomic="true"></div>
+
+    <script src="/vendor/qrcode.min.js"></script>
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>
