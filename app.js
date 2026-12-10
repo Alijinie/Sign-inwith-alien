@@ -29,6 +29,7 @@ const STORAGE_KEYS = {
 };
 const POLL_INTERVAL_MS = 3000;
 const MAX_POLL_FAILURES = 3;
+const narrowViewQuery = window.matchMedia?.("(max-width: 760px)");
 
 const state = {
   config: null,
@@ -119,6 +120,8 @@ function cacheElements() {
   el.steps = $$(".step-panel");
   el.stepChips = $$("[data-step-target]");
   el.codeTabs = $$("[data-code]");
+  el.viewTabs = $$("[data-view-target]");
+  el.layout = document.querySelector(".layout");
 }
 
 async function init() {
@@ -130,6 +133,7 @@ async function init() {
   showSnippet("frontend");
   setMaxStep(1);
   setActiveStep(1);
+  setView("flow");
   loadProvider();
   log("Alien Sign-In Lab ready. This app uses the live Alien SSO API.", "info");
 
@@ -215,11 +219,16 @@ function bindEvents() {
   for (const tab of el.codeTabs) {
     tab.addEventListener("click", () => showSnippet(tab.dataset.code));
   }
+  for (const tab of el.viewTabs) {
+    tab.addEventListener("click", () => setView(tab.dataset.viewTarget));
+  }
+  narrowViewQuery?.addEventListener("change", () => setView("flow"));
   for (const chip of el.stepChips) {
     chip.addEventListener("click", () => {
       const step = Number(chip.dataset.stepTarget);
       if (step > state.maxStep) return;
       setActiveStep(step);
+      setView("flow");
       scrollToStep(step);
     });
   }
@@ -1700,6 +1709,14 @@ function setMaxStep(step) {
 function setActiveStep(step) {
   state.activeStep = Math.max(1, Math.min(5, step));
   renderStepState();
+}
+
+function setView(view) {
+  const next = view === "console" ? "console" : "flow";
+  if (el.layout) el.layout.dataset.view = next;
+  for (const tab of el.viewTabs) {
+    tab.setAttribute("aria-pressed", String(tab.dataset.viewTarget === next));
+  }
 }
 
 function renderStepState() {
